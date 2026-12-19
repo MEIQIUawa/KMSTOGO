@@ -3,10 +3,13 @@ package server
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 
 	"kmstogo/internal/kms"
@@ -23,6 +26,7 @@ type App struct {
 	configPath string
 	webDir     string
 	logf       *log.Logger
+	auth       *AuthManager
 
 	cfg    atomic.Pointer[Config]
 	kmsSrv atomic.Pointer[kms.Server]
@@ -30,11 +34,20 @@ type App struct {
 
 // New creates an App from parsed KMS data and configuration. When webDir is
 // non-empty, web assets are served from that directory (for development)
-// instead of the embedded copies.
-func New(data *kms.Data, cfg Config, configPath, webDir string, logger *log.Logger) *App {
-	a := &App{data: data, stats: NewStats(), configPath: configPath, webDir: webDir, logf: logger}
+// instead of the embedded copies. The operator account is stored next to the
+// configuration file as kmsd-auth.json.
+func New(data *kms.Data, cfg Config, configPath, webDir string, logger *log.Logger) (*App, error) {
+	authPath := "kmsd-auth.json"
+	if configPath != "" {
+		authPath = filepath.Join(filepath.Dir(configPath), "kmsd-auth.json")
+	}
+	auth, err := NewAuthManager(authPath, logger)
+	if err != nil {
+		return nil, fmt.Errorf("init auth: %w", err)
+	}
+	a := &App{data: data, stats: NewStats(), configPath: configPath, webDir: webDir, logf: logger, auth: auth}
 	a.Reload(cfg)
-	return a
+	return a, nil
 }
 
 // Reload rebuilds the KMS server from a new configuration.
@@ -90,13 +103,58 @@ func (a *App) serveKMS() error {
 func (a *App) serveHTTP() error {
 	cfg := a.Config()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/status", a.handleStatus)
-	mux.HandleFunc("/api/config", a.handleConfig)
-	mux.HandleFunc("/api/products", a.handleProducts)
+
+	// Public endpoints: operator login/auth flow and the activation key list.
+	mux.HandleFunc("/api/auth/challenge", a.handleAuthChallenge)
+	mux.HandleFunc("/api/auth/login", a.handleAuthLogin)
+	mux.HandleFunc("/api/auth/logout", a.handleAuthLogout)
+	mux.HandleFunc("/api/auth/me", a.handleAuthMe)
+	mux.HandleFunc("/api/auth/password", a.handleAuthPassword)
+	mux.HandleFunc("/api/auth/force-change", a.handleAuthForceChange)
+	mux.HandleFunc("/api/auth/totp/setup", a.handleTOTPSetup)
+	mux.HandleFunc("/api/auth/totp/enable", a.handleTOTPEnable)
+	mux.HandleFunc("/api/auth/totp/disable", a.handleTOTPDisable)
+	mux.HandleFunc("/api/keys", a.handleKeys)
+
+	// Management endpoints require an authenticated operator session.
+	mux.HandleFunc("/api/status", a.withAuth(a.handleStatus))
+	mux.HandleFunc("/api/config", a.withAuth(a.handleConfig))
+	mux.HandleFunc("/api/products", a.withAuth(a.handleProducts))
 	mux.HandleFunc("/", a.handleUI)
 
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		mux.ServeHTTP(w, r)
+	})
+
 	a.logf.Printf("Web management UI listening on http://%s", cfg.WebListen)
-	return http.ListenAndServe(cfg.WebListen, mux)
+	return http.ListenAndServe(cfg.WebListen, handler)
+}
+
+// withAuth guards management APIs with the operator session, CSRF token and
+// the forced password change policy.
+func (a *App) withAuth(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess := a.auth.sessionFromRequest(r)
+		if sess == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !csrfOK(r, sess) {
+			writeError(w, http.StatusForbidden, "invalid_csrf", "CSRF 校验失败，请刷新页面重试")
+			return
+		}
+		if a.auth.mustChangePassword() {
+			writeError(w, http.StatusForbidden, "password_change_required", "请先修改初始密码")
+			return
+		}
+		h(w, r)
+	}
 }
 
 func remoteIP(c net.Conn) string {
@@ -122,7 +180,7 @@ func (a *App) handleUI(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 GET 请求")
 		return
 	}
 	writeJSON(w, map[string]interface{}{
@@ -137,21 +195,22 @@ func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, a.Config())
 	case http.MethodPut:
 		var cfg Config
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, "invalid_json", "invalid JSON: "+err.Error())
 			return
 		}
 		cfg.sanitize()
 		a.Reload(cfg)
 		if a.configPath != "" {
 			if err := cfg.Save(a.configPath); err != nil {
-				http.Error(w, "saved to memory but failed to persist: "+err.Error(), http.StatusInternalServerError)
+				writeError(w, http.StatusInternalServerError, "save_failed", "saved to memory but failed to persist: "+err.Error())
 				return
 			}
 		}
 		writeJSON(w, cfg)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	}
 }
 
@@ -167,7 +226,7 @@ type productView struct {
 
 func (a *App) handleProducts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 		return
 	}
 
@@ -230,4 +289,14 @@ func csvlkViews(c []kms.CsvlkData) []map[string]interface{} {
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONStatus(w http.ResponseWriter, status int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSONStatus(w, status, map[string]string{"error": msg, "code": code})
 }

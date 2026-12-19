@@ -3,7 +3,7 @@
 ## 1. 启动服务端
 
 ```bash
-cd /d/Projects/KMSGO/KMSTOGO
+cd /d/Projects/KMSGO
 export PATH="/c/Users/Administrator/sdk/go1.26.2/bin:$PATH"   # 若 go 已在 PATH 可省略
 go build -o kmsd.exe ./cmd/kmsd
 ./kmsd.exe

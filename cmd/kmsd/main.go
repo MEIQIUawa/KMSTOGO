@@ -30,7 +30,10 @@ func main() {
 	logger.Printf("loaded KMS data: %d apps, %d kms, %d sku, %d builds",
 		len(data.AppItems), len(data.KmsItems), len(data.SkuItems), len(data.HostBuilds))
 
-	app := server.New(data, cfg, *configPath, *webDir, logger)
+	app, err := server.New(data, cfg, *configPath, *webDir, logger)
+	if err != nil {
+		logger.Fatalf("failed to initialize server: %v", err)
+	}
 	if err := app.Run(); err != nil {
 		logger.Fatalf("server error: %v", err)
 	}

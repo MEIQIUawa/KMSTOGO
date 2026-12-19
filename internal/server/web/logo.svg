@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="KMS TO GO">
+  <defs>
+    <linearGradient id="kms-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3d8bff" />
+      <stop offset="1" stop-color="#0052d9" />
+    </linearGradient>
+    <linearGradient id="kms-shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".3" />
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="url(#kms-bg)" />
+  <path d="M0 8a8 8 0 0 1 8-8h16a8 8 0 0 1 8 8v4H0V8Z" fill="url(#kms-shine)" />
+  <path d="M16 5.8 24 8.6v6.7c0 4.4-3.3 7.9-8 9.5-4.7-1.6-8-5.1-8-9.5V8.6l8-2.8Z" fill="#ffffff" fill-opacity=".16" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="m12.6 15.9 2.4 2.4 4.6-5.1" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

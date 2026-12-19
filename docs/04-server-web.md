@@ -1,12 +1,13 @@
 # 04 · 服务装配、配置、统计与 Web 控制台
 
-对应代码：`internal/server/server.go`、`config.go`、`stats.go`、`internal/server/web/*`。
+对应代码：`internal/server/server.go`、`auth.go`、`keys.go`、`keys_data.go`、`config.go`、`stats.go`、`internal/server/web/*`。认证与激活码的细节另见 `06-auth-and-keys.md`。
 
 ## 1. App 装配
 
 `server.New(data, cfg, configPath, webDir, logger)`：
 
 - 创建 `App{data, stats: NewStats(), configPath, webDir, logf}`；
+- 初始化 `AuthManager`：路径为 `filepath.Join(filepath.Dir(configPath), "kmsd-auth.json")`（`configPath` 为空时取 `kmsd-auth.json`）；文件不存在时创建默认操作员 `admin` / `Admin@123456` 并强制首次登录改密。初始化失败返回 `init auth: ...` 错误。
 - `Reload(cfg)`：`cfg.sanitize()` → `kms.NewServer(a.data, cfg.kmsOptions())` → 挂接 `Logf` / `OnRequest = stats.Record` → 通过 `atomic.Pointer` 存入 `a.kmsSrv` 与 `a.cfg`。
 - 配置热更新：`PUT /api/config` 解析 JSON → `sanitize` → `Reload` → 若 `configPath` 非空则 `cfg.Save()` 写盘；重载期间 `atomic.Pointer` 保证 KMS 请求与 HTTP 并发安全。
 - `Run()` 并行启动 `serveKMS()` 与 `serveHTTP()`，任一返回即结束进程。`serveKMS` 对每个 TCP 连接创建 goroutine 调 `rpc.Serve(c, ip, a.HandleKMS)`。
@@ -60,32 +61,56 @@
 
 ## 4. HTTP API（`server.go`）
 
+公开接口：
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /api/keys` | 公开的 GVLK 激活码一览；可选 `?q=`（空白分词，每个词需命中 category/product/name/name_en/key；长度 ≥ 8 的词也匹配 GUID）与 `?category=`；返回 `{total,count,items}` |
+| `GET/POST /api/auth/challenge` | 发放离线 PoW 人机验证挑战 `{challenge_token,difficulty,algorithm,expires_in}` |
+| `GET /api/auth/me` | 已登录返回账号视图与 `csrf_token`；未登录返回 `{authenticated:false,totp_enabled}` |
+| `POST /api/auth/login` | `{username,password,totp,challenge_token,nonce}`，成功设置 `kmsd_session` Cookie |
+| `POST /api/auth/logout` | 需登录 + CSRF，清除会话与 Cookie |
+| `POST /api/auth/password` | 需登录 + CSRF，校验当前密码与新密码强度；改密后清空全部会话并签发新会话 |
+| `POST /api/auth/force-change` | 需登录 + CSRF，`{enabled:true}` 开启强制改密（当前已处于强制态时返回 403） |
+| `POST /api/auth/totp/setup` | 生成待绑定 TOTP 密钥与 `otpauth_uri` |
+| `POST /api/auth/totp/enable` | `{code}` 验证动态码后启用 TOTP |
+| `POST /api/auth/totp/disable` | `{password,code}` 校验后关闭 TOTP |
+| `GET /` 等 | 静态前端：`webDir` 非空时用 `http.FileServer(http.Dir(webDir))`，否则 `//go:embed web/*` |
+
+受保护接口（全部经 `withAuth` 包装，未登录 401 `unauthorized`；非 GET/HEAD 需 `X-CSRF-Token` 否则 403 `invalid_csrf`；强制改密时返回 403 `password_change_required`；`/api/` 响应带 `Cache-Control: no-store`）：
+
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/status` | `{"config": Config, "stats": Stats.Snapshot()}` |
 | `GET /api/config` | 返回当前 `Config` |
-| `PUT /api/config` | 接收完整 `Config` JSON，`sanitize` → `Reload` → 可选 `Save`；返回生效后的配置 |
+| `PUT /api/config` | 接收完整 `Config` JSON（请求体上限 64KB），`sanitize` → `Reload` → 可选 `Save`；返回生效后的配置 |
 | `GET /api/products` | 返回 `apps`、`kms`、`sku`（`productView` 列表）、`hosts`、`csvlk` 视图 |
-| `GET /` 等 | 静态前端：`webDir` 非空时用 `http.FileServer(http.Dir(webDir))`，否则 `//go:embed web/*` |
 
-`productView` 字段：`guid`、`name`、`app_index`、`epid_index`、`n_count_policy`、`protocol_version`。前端“产品列表”合并 `kms` 与 `sku` 展示，可按名称/GUID 搜索、分页。
+所有接口错误统一为 `{"code":"...","error":"..."}`；`productView` 字段：`guid`、`name`、`app_index`、`epid_index`、`n_count_policy`、`protocol_version`。前端“产品列表”合并 `kms` 与 `sku` 展示，可按名称/GUID 搜索、分页。响应附带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`。
 
 ## 5. 前端（`internal/server/web/`）
 
-- `index.html`：通过 CDN 引入 Vue 3.4、Element Plus 2.8 及图标库（需要外网访问 cdn.jsdelivr.net；离线部署可将资源本地化并改为相对路径）；加载 `/style.css`、`/app.js`。
-- `app.js`：单文件 Vue 应用，无构建步骤；模板与逻辑使用 `Vue.createApp`。左侧菜单：
-  - **概览 dashboard**：运行时长、总请求/已激活/已拒绝卡片、产品分布进度条、最近活动时间线；
-  - **产品列表 products**：KMS + SKU 合并表，显示名称、类型、GUID、ePID 索引、客户端阈值，支持搜索/分页；
-  - **客户端 clients**：按 CMID 聚合的客户端表；
-  - **活动日志 activity**：最近请求记录；
-  - **服务器设置 settings**：编辑上述配置项并 `PUT /api/config`（含主机版本号、随机化级别、白名单、监听地址等）。
-  - 数据每 5 秒自动轮询 `/api/status`；`online` 标记决定页头“运行中/连接失败”。
-- `style.css`：仿腾讯云蓝白主题（主色 `#0052d9`，白底卡片、浅灰背景）。
+- `index.html`：仅从本地 `/vendor/` 加载 Vue 3、Element Plus、图标库与 `qrcode.js`，不依赖外网 CDN；加载 `/style.css`、`/app.js`。
+- `app.js`：单文件 Vue 应用，无构建步骤；模板与逻辑使用 `Vue.createApp`。包含三种界面：
+  - **公开首页**：紧凑的激活码一览（分类标签、名称/激活码搜索、仅展示系统/软件、版本、激活码三列、分页、复制、可折叠的 GVLK 激活命令说明），右上角「操作员登录」，不展示 GUID。
+  - **登录 / 强制改密**：登录前先用内置纯 JS SHA-256 求解 PoW 挑战，再提交账号密码与可选 TOTP 动态码；`must_change_password` 时显示全屏改密卡片。
+  - **管理后台**（登录且不强制改密时）：顶栏与侧边栏固定，仅主内容区滚动；左侧菜单包含
+    - **概览 dashboard**：运行时长、总请求/已激活/已拒绝卡片、产品分布进度条、最近活动时间线；
+    - **产品列表 products**：KMS + SKU 合并表，显示名称、类型、GUID、ePID 索引、客户端阈值，支持搜索/分页；
+    - **客户端 clients**：按 CMID 聚合的客户端表；
+    - **活动日志 activity**：最近请求记录；
+    - **服务器设置 settings**：编辑上述配置项并 `PUT /api/config`（含主机版本号、随机化级别、白名单、监听地址等）；
+    - **安全设置 security**：账号信息、修改密码、强制修改密码开关、TOTP 绑定（二维码/密钥/URI/启用/关闭）。
+  - 通用请求函数 `api()` 自动附带 Cookie 与 `X-CSRF-Token`，遇 401 或 `password_change_required` 时重新拉取 `/api/auth/me` 并切换界面；已登录且非强制改密时每 5 秒轮询 `/api/status`；`online` 标记决定页头“运行中/连接失败”。
+  - `qrcode.js` 通过全局 `qrcode(0,'M')` 生成 SVG 二维码；复制使用 `navigator.clipboard`，内网 HTTP 非安全上下文回退到 `textarea + execCommand`。
+- `style.css`：仿腾讯云蓝白主题（主色 `#0052d9`，白底卡片、浅灰背景），含公开页、登录卡、安全设置与响应式样式。
+- `vendor/`：`vue.global.prod.js`、`element-plus.css`、`element-plus.full.min.js`、`icons-vue.iife.min.js`、`qrcode.js`，全部随 `//go:embed` 内嵌，内网离线可用。
 
 前端修改后在嵌入模式下需重新 `go build`；开发时可用 `go run ./cmd/kmsd -web internal/server/web` 直接读磁盘文件。
 
 ## 6. 修改指引
 
 - 新增配置项：同步改 `Config` 结构、`DefaultConfig`、`sanitize`、`kmsOptions`（若传递给协议层）、`app.js` 表单字段与 `PUT` 提交对象。
-- 新增 HTTP API：在 `serveHTTP` 注册路由，注意方法校验与 `writeJSON` 输出。
+- 新增 HTTP API：在 `serveHTTP` 注册路由，注意方法校验、`writeJSON`/`writeError` 输出；管理类接口必须用 `a.withAuth(...)` 包装。
 - 新增产品展示字段：改 `productView`、`toProductViews` 及前端表格列。
+- 新增公开激活码：编辑 `keys_data.go` 的 `builtinKeys`（字段 `id/category/product/name/name_en/key/guid`），无需改路由。
