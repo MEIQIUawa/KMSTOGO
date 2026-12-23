@@ -11,6 +11,8 @@ import (
 	"kmstogo/internal/server"
 )
 
+const Version = "v1.0.0"
+
 func main() {
 	configPath := flag.String("config", "kmsd.json", "path to the JSON configuration file")
 	webDir := flag.String("web", "", "serve web assets from this directory instead of the embedded copy (for development)")

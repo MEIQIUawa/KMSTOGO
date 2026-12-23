@@ -1,19 +1,20 @@
-name: Build and Release
+name: Auto Build and Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [ main ]
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -21,10 +22,21 @@ jobs:
           go-version: '1.21'
           cache: true
 
-      - name: Extract Version
+      - name: Extract Version from code
         id: vars
         run: |
-          echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          VERSION=$(grep -oP 'const Version = "\K[^"]+' cmd/kmsd/main.go)
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          echo "Detected version: $VERSION"
+
+      - name: Check tag existence
+        id: check
+        run: |
+          if git rev-parse "refs/tags/${{ steps.vars.outputs.VERSION }}" >/dev/null 2>&1; then
+            echo "EXISTS=true" >> $GITHUB_OUTPUT
+          else
+            echo "EXISTS=false" >> $GITHUB_OUTPUT
+          fi
 
       - name: Build Linux & Windows
         env:
@@ -32,17 +44,16 @@ jobs:
           VERSION: ${{ steps.vars.outputs.VERSION }}
         run: |
           mkdir -p dist
-          GOOS=linux GOARCH=amd64 go build -trimpath \
-            -ldflags="-s -w -X main.Version=${VERSION}" \
-            -o dist/kmstogo-${VERSION}-linux-amd64 ./cmd/kmsd
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/kmsd-${VERSION}-linux-amd64 ./cmd/kmsd
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/kmsd-${VERSION}-windows-amd64.exe ./cmd/kmsd
 
-          GOOS=windows GOARCH=amd64 go build -trimpath \
-            -ldflags="-s -w -X main.Version=${VERSION}" \
-            -o dist/kmstogo-${VERSION}-windows-amd64.exe ./cmd/kmsd
-
-      - name: Upload to Release
+      - name: Create Tag and Release
+        if: steps.check.outputs.EXISTS == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.vars.outputs.VERSION }}
+          name: ${{ steps.vars.outputs.VERSION }}
           files: dist/*
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
