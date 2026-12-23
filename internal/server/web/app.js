@@ -261,7 +261,7 @@ const template = `
             <template #header><div class="panel-toolbar"><span class="title">服务器设置</span></div></template>
             <el-form :model="form" label-width="160px" label-position="left">
               <el-form-item label="KMS 监听地址"><el-input v-model="form.listen" placeholder=":1688" /></el-form-item>
-              <el-form-item label="Web 监听地址"><el-input v-model="form.web_listen" placeholder=":8080" /></el-form-item>
+              <el-form-item label="Web 监听地址"><el-input v-model="form.web_listen" placeholder=":8081" /></el-form-item>
               <el-form-item label="ePID 随机级别">
                 <el-select v-model="form.randomization_level" style="width:100%">
                   <el-option label="0 - 固定" :value="0" />
@@ -594,7 +594,7 @@ const app = createApp({
 
     const form = reactive({
       listen: ":1688",
-      web_listen: ":8080",
+      web_listen: ":8081",
       randomization_level: 1,
       lcid: 0,
       host_build: 0,

@@ -19,7 +19,7 @@
 | JSON 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `listen` | `:1688` | KMS 监听地址 |
-| `web_listen` | `:8080` | Web 控制台监听地址 |
+| `web_listen` | `:8081` | Web 控制台监听地址（exe 的 `-p` 参数可覆盖端口） |
 | `randomization_level` | `1` | ePID 随机级别：0 固定 / 1 启动时随机 / 2 每次请求随机 |
 | `lcid` | `0` | ePID 语言 ID，0 随机 |
 | `host_build` | `0` | ePID 使用的 Windows Build（`uint16`），0 随机 |

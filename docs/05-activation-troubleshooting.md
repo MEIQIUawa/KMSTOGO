@@ -11,14 +11,14 @@ go build -o kmsd.exe ./cmd/kmsd
 
 默认：
 - KMS 服务：`0.0.0.0:1688`
-- Web 控制台：`http://<服务器IP>:8080`
+- Web 控制台：`http://<服务器IP>:8081`（可用 `-p <端口>` 修改）
 
 启动日志应包含：
 
 ```text
 [kmsd] loaded KMS data: 3 apps, 36 kms, 254 sku, 14 builds
 [kmsd] KMS server listening on :1688
-[kmsd] Web management UI listening on http://:8080
+[kmsd] Web management UI listening on http://:8081
 ```
 
 ## 2. 放行防火墙
@@ -29,7 +29,7 @@ go build -o kmsd.exe ./cmd/kmsd
 netsh advfirewall firewall add rule name="KMS 1688" dir=in action=allow protocol=TCP localport=1688
 ```
 
-Web 管理如需远程访问再放行 `8080`（或仅本机访问，用 SSH/远程桌面）。
+Web 管理如需远程访问再放行 `8081`（或仅本机访问，用 SSH/远程桌面）。
 
 检查监听：`netstat -ano | findstr :1688` 应看到 `0.0.0.0:1688 LISTENING`。
 

@@ -38,7 +38,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Listen:               ":1688",
-		WebListen:            ":8080",
+		WebListen:            ":8081",
 		RandomizationLevel:   1,
 		LCID:                 0,
 		HostBuild:            0,
@@ -81,7 +81,7 @@ func (c *Config) sanitize() {
 		c.Listen = ":1688"
 	}
 	if strings.TrimSpace(c.WebListen) == "" {
-		c.WebListen = ":8080"
+		c.WebListen = ":8081"
 	}
 	if c.RandomizationLevel < 0 || c.RandomizationLevel > 2 {
 		c.RandomizationLevel = 1

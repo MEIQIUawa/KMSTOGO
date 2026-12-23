@@ -46,7 +46,8 @@ go vet ./... && go build ./...
 
 - `-config`：配置文件路径，默认当前目录 `kmsd.json`；文件不存在时使用默认配置，不报错；Web 保存配置时写入该文件。认证数据保存在配置文件同目录的 `kmsd-auth.json`。
 - `-web`：非空时从该目录提供前端静态文件，空时使用 `//go:embed web/*` 内嵌资源。
-- Web 控制台：`http://<host>:8080`；KMS 服务：`:1688`（均在 `kmsd.json` 可改）。
+- `-p`：Web 端口号，覆盖配置中的 Web 端口（保留配置里的监听主机）；不设置时默认 `8081`。
+- Web 控制台：`http://<host>:8081`；KMS 服务：`:1688`（端口可通过 `-p` 或 `kmsd.json` 修改）。
 - 首次启动自动创建操作员账号 `admin` / `Admin@123456`（日志会打印初始密码），首次登录强制修改密码。
 
 ## 4. 启动时序
@@ -59,7 +60,7 @@ go vet ./... && go build ./...
 4. `server.New(data, cfg, configPath, webDir, logger)` 创建 `App` 并 `Reload(cfg)`：初始化 `AuthManager`（加载或创建 `kmsd-auth.json`），构造 `kms.NewServer(...)`，挂接 `OnRequest = stats.Record`。`AuthManager` 初始化失败时返回错误，`main` 打印 `failed to initialize server` 并退出。
 5. `app.Run()` 并行启动：
    - `serveKMS()`：监听 `cfg.Listen`（默认 `:1688`），每个 TCP 连接一个 goroutine，调用 `rpc.Serve(conn, ip, a.HandleKMS)`。
-   - `serveHTTP()`：监听 `cfg.WebListen`（默认 `:8080`），提供公开的 `/api/keys`、`/api/auth/*` 与前端静态资源，以及经 `withAuth` 保护的 `/api/status`、`/api/config`、`/api/products`。
+   - `serveHTTP()`：监听 `cfg.WebListen`（默认 `:8081`，`-p` 可覆盖端口），提供公开的 `/api/keys`、`/api/auth/*` 与前端静态资源，以及经 `withAuth` 保护的 `/api/status`、`/api/config`、`/api/products`。
 
 任一监听返回错误即整体退出。
 
