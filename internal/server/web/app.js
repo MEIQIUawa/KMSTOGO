@@ -288,6 +288,14 @@ const template = `
               </el-form-item>
             </el-form>
           </el-card>
+
+          <el-card class="settings-card" shadow="never" style="margin-top:16px">
+            <template #header><div class="panel-toolbar"><span class="title">数据记录</span></div></template>
+            <p class="muted" style="margin-top:0;line-height:1.7">
+              激活统计、客户端与活动日志会持久化保存到服务端数据文件，重启服务后仍会保留。清除后将重置总请求数、已激活、已拒绝、产品分布、客户端与活动日志，且不可恢复。
+            </p>
+            <el-button type="danger" plain :loading="clearing" @click="clearStats">清除全部记录</el-button>
+          </el-card>
         </div>
 
         <!-- 安全设置 -->
@@ -591,6 +599,7 @@ const app = createApp({
     const saving = ref(false);
     const saveMsg = ref("");
     const saveOk = ref(true);
+    const clearing = ref(false);
 
     const form = reactive({
       listen: ":1688",
@@ -699,6 +708,34 @@ const app = createApp({
         saveMsg.value = "保存失败：" + e.message;
       } finally {
         saving.value = false;
+      }
+    }
+
+    async function clearStats() {
+      try {
+        await ElementPlus.ElMessageBox.confirm(
+          "确定清除全部统计与活动记录吗？该操作不可恢复。",
+          "清除全部记录",
+          { type: "warning", confirmButtonText: "清除", cancelButtonText: "取消" }
+        );
+      } catch (e) {
+        return;
+      }
+      clearing.value = true;
+      try {
+        const res = await api("/api/stats", { method: "DELETE" });
+        if (res && res.stats) {
+          status.value = Object.assign({}, status.value, { stats: res.stats });
+        } else {
+          await loadStatus();
+        }
+        clientPage.value = 1;
+        activityPage.value = 1;
+        ElementPlus.ElMessage.success("已清除全部记录");
+      } catch (e) {
+        if (!handleAuthError(e)) ElementPlus.ElMessage.error("清除失败：" + e.message);
+      } finally {
+        clearing.value = false;
       }
     }
 
@@ -1031,9 +1068,9 @@ const app = createApp({
       activeMenu, online, status, products,
       productFilter, productPage, productPageSize,
       clientPage, clientPageSize, activityPage, activityPageSize,
-      saving, saveMsg, saveOk, form,
+      saving, saveMsg, saveOk, clearing, form,
       menuTitle, recentActivity, filteredProducts, pagedProducts, pagedClients, pagedActivity,
-      pct, fmtTime, fmtDuration, loadAll, saveConfig, logout, openLogin,
+      pct, fmtTime, fmtDuration, loadAll, saveConfig, clearStats, logout, openLogin,
       submitLogin, submitPassword, forceChange,
       totpSetup, totpSetupLoading, totpEnableCode, totpEnableLoading, totpDisable,
       totpQrSvg, startTOTPSetup, cancelTOTPSetup, enableTOTP, disableTOTP,

@@ -6,7 +6,7 @@
 
 `server.New(data, cfg, configPath, webDir, logger)`：
 
-- 创建 `App{data, stats: NewStats(), configPath, webDir, logf}`；
+- 创建 `App{data, stats: NewStats(statsPath, logger), configPath, webDir, logf}`；统计持久化文件 `kmsd-stats.json` 与 `kmsd-auth.json` 同目录（配置文件所在目录，`configPath` 为空时为当前目录）；
 - 初始化 `AuthManager`：路径为 `filepath.Join(filepath.Dir(configPath), "kmsd-auth.json")`（`configPath` 为空时取 `kmsd-auth.json`）；文件不存在时创建默认操作员 `admin` / `Admin@123456` 并强制首次登录改密。初始化失败返回 `init auth: ...` 错误。
 - `Reload(cfg)`：`cfg.sanitize()` → `kms.NewServer(a.data, cfg.kmsOptions())` → 挂接 `Logf` / `OnRequest = stats.Record` → 通过 `atomic.Pointer` 存入 `a.kmsSrv` 与 `a.cfg`。
 - 配置热更新：`PUT /api/config` 解析 JSON → `sanitize` → `Reload` → 若 `configPath` 非空则 `cfg.Save()` 写盘；重载期间 `atomic.Pointer` 保证 KMS 请求与 HTTP 并发安全。
@@ -57,7 +57,7 @@
 }
 ```
 
-统计仅内存保存，重启清零。
+统计持久化：`Stats` 在每次 `Record` 后以及 `Clear()` 时，将计数器、`ProductCounts`、`ClientCounts`、`RecentActivity` 以 JSON 原子写入（`.tmp` + `rename`，权限 `0600`）`kmsd-stats.json`；进程启动时自动加载，文件不存在或损坏时记录日志并以空统计启动。`StartTime` 不持久化，因此重启后运行时长从 0 开始。`Clear()` 重置全部计数器、客户端与活动记录并写回空状态，保留当前进程的 `StartTime`。
 
 ## 4. HTTP API（`server.go`）
 
@@ -82,6 +82,7 @@
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/status` | `{"config": Config, "stats": Stats.Snapshot()}` |
+| `DELETE /api/stats` | 清除全部统计与活动记录并持久化空状态，返回 `{"ok":true,"stats":Stats.Snapshot()}` |
 | `GET /api/config` | 返回当前 `Config` |
 | `PUT /api/config` | 接收完整 `Config` JSON（请求体上限 64KB），`sanitize` → `Reload` → 可选 `Save`；返回生效后的配置 |
 | `GET /api/products` | 返回 `apps`、`kms`、`sku`（`productView` 列表）、`hosts`、`csvlk` 视图 |
@@ -99,7 +100,7 @@
     - **产品列表 products**：KMS + SKU 合并表，显示名称、类型、GUID、ePID 索引、客户端阈值，支持搜索/分页；
     - **客户端 clients**：按 CMID 聚合的客户端表；
     - **活动日志 activity**：最近请求记录；
-    - **服务器设置 settings**：编辑上述配置项并 `PUT /api/config`（含主机版本号、随机化级别、白名单、监听地址等）；
+    - **服务器设置 settings**：编辑上述配置项并 `PUT /api/config`（含主机版本号、随机化级别、白名单、监听地址等）；下方「数据记录」卡片提供「清除全部记录」按钮（确认后 `DELETE /api/stats`）；
     - **安全设置 security**：账号信息、修改密码、强制修改密码开关、TOTP 绑定（二维码/密钥/URI/启用/关闭）。
   - 通用请求函数 `api()` 自动附带 Cookie 与 `X-CSRF-Token`，遇 401 或 `password_change_required` 时重新拉取 `/api/auth/me` 并切换界面；已登录且非强制改密时每 5 秒轮询 `/api/status`；`online` 标记决定页头“运行中/连接失败”。
   - `qrcode.js` 通过全局 `qrcode(0,'M')` 生成 SVG 二维码；复制使用 `navigator.clipboard`，内网 HTTP 非安全上下文回退到 `textarea + execCommand`。

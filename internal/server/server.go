@@ -38,14 +38,17 @@ type App struct {
 // configuration file as kmsd-auth.json.
 func New(data *kms.Data, cfg Config, configPath, webDir string, logger *log.Logger) (*App, error) {
 	authPath := "kmsd-auth.json"
+	statsPath := "kmsd-stats.json"
 	if configPath != "" {
-		authPath = filepath.Join(filepath.Dir(configPath), "kmsd-auth.json")
+		dir := filepath.Dir(configPath)
+		authPath = filepath.Join(dir, "kmsd-auth.json")
+		statsPath = filepath.Join(dir, "kmsd-stats.json")
 	}
 	auth, err := NewAuthManager(authPath, logger)
 	if err != nil {
 		return nil, fmt.Errorf("init auth: %w", err)
 	}
-	a := &App{data: data, stats: NewStats(), configPath: configPath, webDir: webDir, logf: logger, auth: auth}
+	a := &App{data: data, stats: NewStats(statsPath, logger), configPath: configPath, webDir: webDir, logf: logger, auth: auth}
 	a.Reload(cfg)
 	return a, nil
 }
@@ -118,6 +121,7 @@ func (a *App) serveHTTP() error {
 
 	// Management endpoints require an authenticated operator session.
 	mux.HandleFunc("/api/status", a.withAuth(a.handleStatus))
+	mux.HandleFunc("/api/stats", a.withAuth(a.handleStats))
 	mux.HandleFunc("/api/config", a.withAuth(a.handleConfig))
 	mux.HandleFunc("/api/products", a.withAuth(a.handleProducts))
 	mux.HandleFunc("/", a.handleUI)
@@ -187,6 +191,18 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"config": a.Config(),
 		"stats":  a.stats.Snapshot(),
 	})
+}
+
+func (a *App) handleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 DELETE 请求")
+		return
+	}
+	a.stats.Clear()
+	if a.logf != nil {
+		a.logf.Printf("cleared all statistics and activity records")
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "stats": a.stats.Snapshot()})
 }
 
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,10 @@
 package server
 
 import (
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -41,15 +45,122 @@ type Stats struct {
 	ProductCounts  map[string]int
 	ClientCounts   map[string]*ClientRecord
 	RecentActivity []ActivityEntry
+
+	storePath string
+	logf      *log.Logger
 }
 
-// NewStats creates an empty stats tracker.
-func NewStats() *Stats {
-	return &Stats{
+// statsFile is the persisted representation of Stats.
+type statsFile struct {
+	TotalRequests  int                      `json:"total_requests"`
+	Accepted       int                      `json:"accepted"`
+	Rejected       int                      `json:"rejected"`
+	ProductCounts  map[string]int           `json:"product_counts"`
+	ClientCounts   map[string]*ClientRecord `json:"client_counts"`
+	RecentActivity []ActivityEntry          `json:"recent_activity"`
+}
+
+// NewStats creates a stats tracker and loads persisted records from storePath
+// when it is non-empty. A missing store file starts with empty statistics.
+func NewStats(storePath string, logger *log.Logger) *Stats {
+	s := &Stats{
 		StartTime:     time.Now(),
 		ProductCounts: make(map[string]int),
 		ClientCounts:  make(map[string]*ClientRecord),
+		storePath:     storePath,
+		logf:          logger,
 	}
+	if storePath != "" {
+		s.load()
+	}
+	return s
+}
+
+func (s *Stats) load() {
+	data, err := os.ReadFile(s.storePath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && s.logf != nil {
+			s.logf.Printf("failed to read stats store %s: %v", s.storePath, err)
+		}
+		return
+	}
+	var f statsFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		if s.logf != nil {
+			s.logf.Printf("failed to parse stats store %s: %v", s.storePath, err)
+		}
+		return
+	}
+	s.TotalRequests = f.TotalRequests
+	s.Accepted = f.Accepted
+	s.Rejected = f.Rejected
+	if f.ProductCounts != nil {
+		s.ProductCounts = f.ProductCounts
+	}
+	if f.ClientCounts != nil {
+		for key, rec := range f.ClientCounts {
+			if rec == nil {
+				delete(f.ClientCounts, key)
+				continue
+			}
+			s.ClientCounts[key] = rec
+		}
+	}
+	if f.RecentActivity != nil {
+		s.RecentActivity = f.RecentActivity
+		if len(s.RecentActivity) > maxActivityEntries {
+			s.RecentActivity = s.RecentActivity[len(s.RecentActivity)-maxActivityEntries:]
+		}
+	}
+}
+
+// persistLocked writes the current statistics to the configured store file.
+// The caller must hold s.mu.
+func (s *Stats) persistLocked() {
+	if s.storePath == "" {
+		return
+	}
+	data, err := json.MarshalIndent(statsFile{
+		TotalRequests:  s.TotalRequests,
+		Accepted:       s.Accepted,
+		Rejected:       s.Rejected,
+		ProductCounts:  s.ProductCounts,
+		ClientCounts:   s.ClientCounts,
+		RecentActivity: s.RecentActivity,
+	}, "", "  ")
+	if err != nil {
+		if s.logf != nil {
+			s.logf.Printf("failed to encode stats store: %v", err)
+		}
+		return
+	}
+	tmp := s.storePath + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+		if s.logf != nil {
+			s.logf.Printf("failed to write stats store %s: %v", s.storePath, err)
+		}
+		return
+	}
+	if err := os.Rename(tmp, s.storePath); err != nil {
+		if s.logf != nil {
+			s.logf.Printf("failed to replace stats store %s: %v", s.storePath, err)
+		}
+	}
+}
+
+// Clear resets all counters, clients and activity records and persists the
+// empty state. The process start time (uptime) is kept unchanged.
+func (s *Stats) Clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.TotalRequests = 0
+	s.Accepted = 0
+	s.Rejected = 0
+	s.ProductCounts = make(map[string]int)
+	s.ClientCounts = make(map[string]*ClientRecord)
+	s.RecentActivity = nil
+	s.persistLocked()
 }
 
 const maxActivityEntries = 500
@@ -103,6 +214,7 @@ func (s *Stats) Record(ev kms.RequestEvent) {
 	if len(s.RecentActivity) > maxActivityEntries {
 		s.RecentActivity = s.RecentActivity[len(s.RecentActivity)-maxActivityEntries:]
 	}
+	s.persistLocked()
 }
 
 // Snapshot returns a JSON-friendly view of the current statistics.
