@@ -638,13 +638,26 @@ const app = createApp({
 
     const fmtTime = (t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : "-");
     const fmtDuration = (s) => {
-      s = Math.floor(s || 0);
-      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-      const parts = [];
-      if (h) parts.push(h + " 小时");
-      if (m) parts.push(m + " 分");
-      parts.push(sec + " 秒");
-      return parts.join(" ");
+      s = Math.max(0, Math.floor(s || 0));
+      // 单位阶梯：年（12 个月）、月（30 天）、天、小时、分、秒
+      const units = [
+        ["年", 12 * 30 * 86400],
+        ["个月", 30 * 86400],
+        ["天", 86400],
+        ["小时", 3600],
+        ["分", 60],
+        ["秒", 1],
+      ];
+      const values = [];
+      let rest = s;
+      for (const [label, secs] of units) {
+        values.push([label, Math.floor(rest / secs)]);
+        rest %= secs;
+      }
+      // 从最高的非零单位开始，只展示三个连续单位；全为 0 时显示 0 秒
+      let start = values.findIndex(([, v]) => v > 0);
+      if (start < 0) start = values.length - 1;
+      return values.slice(start, start + 3).map(([label, v]) => `${v} ${label}`).join(" ");
     };
 
     async function loadStatus() {

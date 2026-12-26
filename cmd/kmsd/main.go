@@ -13,7 +13,7 @@ import (
 	"kmstogo/internal/server"
 )
 
-const Version = "v1.0.1"
+const Version = "v1.0.2"
 
 // overrideWebPort replaces the port part of a listen address, keeping its host.
 func overrideWebPort(addr string, port int) string {
