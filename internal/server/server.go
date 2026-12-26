@@ -170,6 +170,12 @@ func remoteIP(c net.Conn) string {
 }
 
 func (a *App) handleUI(w http.ResponseWriter, r *http.Request) {
+	// /admin 是独立的后台管理页面入口。
+	if r.URL.Path == "/admin" || r.URL.Path == "/admin/" {
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/admin.html"
+		r = r2
+	}
 	if a.webDir != "" {
 		http.FileServer(http.Dir(a.webDir)).ServeHTTP(w, r)
 		return

@@ -1,6 +1,6 @@
 # 06 · 操作员认证、2FA、无痕人机验证与激活码一览
 
-对应代码：`internal/server/auth.go`、`internal/server/keys.go`、`internal/server/keys_data.go`、`internal/server/server.go`、`internal/server/web/app.js`、`index.html`、`style.css`。
+对应代码：`internal/server/auth.go`、`internal/server/keys.go`、`internal/server/keys_data.go`、`internal/server/server.go`、`internal/server/web/admin.js`、`admin.html`、`admin.css`、`public.js`、`index.html`、`public.css`。
 
 ## 1. 设计目标与约束
 
@@ -113,14 +113,15 @@ type ActivationKey struct {
   - `category`：精确匹配分类。
 - 前端首页在浏览器内对 `/api/keys` 返回的完整列表按 `category + product + name + name_en + key` 做本地过滤（不展示也不搜索 GUID），实现即时搜索/分类切换/分页（每页 15 条）；复制激活码在 HTTPS 下用 `navigator.clipboard`，内网 HTTP 下回退 `textarea + document.execCommand("copy")`。
 
-## 8. 前端结构（`web/app.js`）
+## 8. 前端结构（`web/admin.js`、`web/public.js`）
 
-- `auth` reactive 状态：`authenticated / username / must_change_password / totp_enabled / totp_pending / csrf_token / updated_at`。
-- 界面切换优先级：
-  1. `auth.authenticated && auth.must_change_password` → 强制改密全屏卡片（只能改密或退出登录）；
-  2. `auth.authenticated` → 管理后台（`showAdmin`）；
-  3. `page === "login"` → 登录页；
-  4. 否则公开激活码一览首页。
+- 前后端页面已分离：公开前台为 `/`（`index.html` + `public.js` + `public.css`），管理后台为 `/admin`（`admin.html` + `admin.js` + `admin.css`，服务端将 `/admin` 重写为 `/admin.html`）；前台「操作员登录」跳转 `/admin`，后台「返回激活码一览」与退出登录跳回 `/`。
+- `admin.js` 中 `auth` reactive 状态：`authenticated / username / must_change_password / totp_enabled / totp_pending / csrf_token / updated_at`。
+- `admin.js` 界面切换优先级：
+  1. `!authReady` → 加载提示；
+  2. `auth.authenticated && auth.must_change_password` → 强制改密全屏卡片（只能改密或退出登录）；
+  3. `!auth.authenticated` → 登录页；
+  4. 否则 → 管理后台（腾讯云控制台布局：顶部通栏 + 左侧菜单 + 蓝白方格主内容区）。
 - `api(url, opts)` 统一 `fetch`：`credentials: "same-origin"`、自动 JSON 头、非 GET 自动附带 `X-CSRF-Token`；错误对象携带 `code / status / retry_after`；收到 `unauthorized` 或 `password_change_required` 时调用 `refreshAuth()` 重新拉取 `/api/auth/me` 并切换界面。
 - 登录提交：先取挑战 → 内置纯 JS `sha256HexAscii` + `solvePow`（原生 `Uint32Array` 实现，每 2048 次让出事件循环，不依赖 WebCrypto，内网 HTTP 亦可用）→ `POST /api/auth/login`。
 - 定时器仅在 `auth.authenticated && !auth.must_change_password` 时每 5 秒轮询 `/api/status`。

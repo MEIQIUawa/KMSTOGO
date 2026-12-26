@@ -28,7 +28,7 @@ KMSGO/
 │       ├── keys_data.go           # 内置 216 条 GVLK 激活码数据
 │       ├── config.go              # Config、默认值、持久化
 │       ├── stats.go               # Stats 统计与最近活动（持久化到 kmsd-stats.json）
-│       └── web/                   # index.html / app.js / style.css（go:embed）
+│       └── web/                   # 公开前台 index.html/public.* 与后台 admin.html/admin.*（go:embed）
 │           └── vendor/            # 本地化的 Vue3 / Element Plus / 图标 / qrcode.js
 └── tools/gen_kmsdata.py           # 早期提取脚本（指向旧 vlmcsd 数据，已被新数据集取代）
 ```

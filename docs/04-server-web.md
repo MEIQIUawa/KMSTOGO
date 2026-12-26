@@ -75,7 +75,7 @@
 | `POST /api/auth/totp/setup` | 生成待绑定 TOTP 密钥与 `otpauth_uri` |
 | `POST /api/auth/totp/enable` | `{code}` 验证动态码后启用 TOTP |
 | `POST /api/auth/totp/disable` | `{password,code}` 校验后关闭 TOTP |
-| `GET /` 等 | 静态前端：`webDir` 非空时用 `http.FileServer(http.Dir(webDir))`，否则 `//go:embed web/*` |
+| `GET /`、`GET /admin` 等 | 静态前端：`/` 提供公开前台 `index.html`，`/admin` 重写为 `admin.html` 提供后台控制台；`webDir` 非空时用 `http.FileServer(http.Dir(webDir))`，否则 `//go:embed web/*` |
 
 受保护接口（全部经 `withAuth` 包装，未登录 401 `unauthorized`；非 GET/HEAD 需 `X-CSRF-Token` 否则 403 `invalid_csrf`；强制改密时返回 403 `password_change_required`；`/api/` 响应带 `Cache-Control: no-store`）：
 
@@ -91,11 +91,14 @@
 
 ## 5. 前端（`internal/server/web/`）
 
-- `index.html`：仅从本地 `/vendor/` 加载 Vue 3、Element Plus、图标库与 `qrcode.js`，不依赖外网 CDN；加载 `/style.css`、`/app.js`。
-- `app.js`：单文件 Vue 应用，无构建步骤；模板与逻辑使用 `Vue.createApp`。包含三种界面：
-  - **公开首页**：紧凑的激活码一览（分类标签、名称/激活码搜索、仅展示系统/软件、版本、激活码三列、分页、复制、可折叠的 GVLK 激活命令说明），右上角「操作员登录」，不展示 GUID。
-  - **登录 / 强制改密**：登录前先用内置纯 JS SHA-256 求解 PoW 挑战，再提交账号密码与可选 TOTP 动态码；`must_change_password` 时显示全屏改密卡片。
-  - **管理后台**（登录且不强制改密时）：顶栏与侧边栏固定，仅主内容区滚动；左侧菜单包含
+前后端页面已分离为两个独立入口，均只从本地 `/vendor/` 加载 Vue 3、Element Plus 与图标库，不依赖外网 CDN：
+
+- **公开前台**（`index.html` + `public.js` + `public.css`，路由 `/`）：
+  - `public.js`：独立 Vue 应用，负责激活码一览：分类标签、名称/激活码搜索、仅展示系统/软件、版本、激活码三列、分页、复制与可折叠的 GVLK 激活命令说明，不展示 GUID；右上角「操作员登录」跳转到 `/admin`。
+  - `public.css`：腾讯云风格蓝白主题，页面背景为白色，含白底卡片与响应式样式。
+- **管理后台**（`admin.html` + `admin.js` + `admin.css`，路由 `/admin`）：
+  - `admin.js`：独立 Vue 应用，包含登录 / 强制改密 / 管理控制台三种状态（由 `authReady`、`auth.authenticated`、`auth.must_change_password` 决定）；登录前先用内置纯 JS SHA-256 求解 PoW 挑战，再提交账号密码与可选 TOTP 动态码；`must_change_password` 时显示全屏改密卡片；退出登录后跳回公开前台 `/`。
+  - 管理控制台采用腾讯云控制台布局：顶部通栏（品牌 + 管理控制台 + 前台链接、刷新、运行状态、用户、退出），下方左侧导航与右侧主内容区；顶栏与侧边栏固定，仅主内容区滚动；左侧菜单包含：
     - **概览 dashboard**：运行时长、总请求/已激活/已拒绝卡片、产品分布进度条、最近活动时间线；
     - **产品列表 products**：KMS + SKU 合并表，显示名称、类型、GUID、ePID 索引、客户端阈值，支持搜索/分页；
     - **客户端 clients**：按 CMID 聚合的客户端表；
@@ -104,14 +107,14 @@
     - **安全设置 security**：账号信息、修改密码、强制修改密码开关、TOTP 绑定（二维码/密钥/URI/启用/关闭）。
   - 通用请求函数 `api()` 自动附带 Cookie 与 `X-CSRF-Token`，遇 401 或 `password_change_required` 时重新拉取 `/api/auth/me` 并切换界面；已登录且非强制改密时每 5 秒轮询 `/api/status`；`online` 标记决定页头“运行中/连接失败”。
   - `qrcode.js` 通过全局 `qrcode(0,'M')` 生成 SVG 二维码；复制使用 `navigator.clipboard`，内网 HTTP 非安全上下文回退到 `textarea + execCommand`。
-- `style.css`：仿腾讯云蓝白主题（主色 `#0052d9`，白底卡片、浅灰背景），含公开页、登录卡、安全设置与响应式样式。
+  - `admin.css`：腾讯云控制台蓝白风格（主色 `#0052d9`、白色页面背景、白底卡片）、安全设置与响应式样式。
 - `vendor/`：`vue.global.prod.js`、`element-plus.css`、`element-plus.full.min.js`、`icons-vue.iife.min.js`、`qrcode.js`，全部随 `//go:embed` 内嵌，内网离线可用。
 
 前端修改后在嵌入模式下需重新 `go build`；开发时可用 `go run ./cmd/kmsd -web internal/server/web` 直接读磁盘文件。
 
 ## 6. 修改指引
 
-- 新增配置项：同步改 `Config` 结构、`DefaultConfig`、`sanitize`、`kmsOptions`（若传递给协议层）、`app.js` 表单字段与 `PUT` 提交对象。
+- 新增配置项：同步改 `Config` 结构、`DefaultConfig`、`sanitize`、`kmsOptions`（若传递给协议层）、`admin.js` 表单字段与 `PUT` 提交对象。
 - 新增 HTTP API：在 `serveHTTP` 注册路由，注意方法校验、`writeJSON`/`writeError` 输出；管理类接口必须用 `a.withAuth(...)` 包装。
 - 新增产品展示字段：改 `productView`、`toProductViews` 及前端表格列。
 - 新增公开激活码：编辑 `keys_data.go` 的 `builtinKeys`（字段 `id/category/product/name/name_en/key/guid`），无需改路由。

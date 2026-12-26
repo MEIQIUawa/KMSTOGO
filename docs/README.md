@@ -128,8 +128,8 @@ http://127.0.0.1:8081
 
 或使用服务器 IP：`http://<服务器IP>:8081`。
 
-- 首页为公开的激活码一览，无需登录即可使用。
-- 点击右上角「操作员登录」，使用 `admin` / `Admin@123456` 登录，首次登录会要求设置新密码。
+- 公开前台（`/`）为激活码一览，无需登录即可使用。
+- 管理后台是独立页面 `/admin`（也可点击右上角「操作员登录」进入），使用 `admin` / `Admin@123456` 登录，首次登录会要求设置新密码。
 - 新密码要求：10–128 位，不能与用户名相同，至少包含大写字母、小写字母、数字、特殊字符中的三类。
 
 ### 4. 让客户端使用本服务
@@ -415,7 +415,7 @@ KMSGO/
 │       ├── keys.go / keys_data.go # 公开 GVLK 激活码查询与内置数据（216 条）
 │       ├── config.go              # 配置默认值、加载、保存与校验
 │       ├── stats.go               # 统计与最近活动
-│       └── web/                   # index.html / app.js / style.css / logo.svg（go:embed）
+│       └── web/                   # 公开前台 index.html/public.* 与后台 admin.html/admin.*、logo.svg（go:embed）
 │           └── vendor/            # 本地化的 Vue 3 / Element Plus / 图标 / qrcode.js
 ├── docs/                          # 原理与运维文档（本文件所在目录）
 ├── tools/gen_kmsdata.py           # 早期数据提取脚本（已被现代数据集取代）
@@ -431,7 +431,8 @@ KMSGO/
 
 ```bash
 # 语法检查与构建
-node --check internal/server/web/app.js
+node --check internal/server/web/public.js
+node --check internal/server/web/admin.js
 gofmt -l .
 go vet ./...
 go build ./...
@@ -445,7 +446,7 @@ go run ./cmd/kmsd -config kmsd.json -web internal/server/web
 
 ### 前端开发注意
 
-- 前端没有构建步骤：`internal/server/web/app.js` 是单文件 Vue 3 应用，`style.css` 负责主题样式，`index.html` 仅从本地 `/vendor/` 引入依赖。
+- 前端没有构建步骤，且前后端页面已分离：公开前台为 `/`（`index.html` + `public.js` + `public.css`），管理后台为 `/admin`（`admin.html` + `admin.js` + `admin.css`，由服务端将 `/admin` 重写为 `/admin.html`）；两者各自是独立的 Vue 3 应用，均仅从本地 `/vendor/` 引入依赖。界面采用腾讯云控制台蓝白风格，页面背景保持白色。
 - 所有第三方前端库均放在 `web/vendor/`，不得改为外网 CDN，以保证内网/离线可用。
 - 新增 `web/` 下的静态文件会被 `//go:embed web/*` 自动打包，但需要重新编译二进制；开发时配合 `-web` 可立即生效。
 - 公开首页不展示、不搜索 GUID；管理后台的「产品列表」仍会展示 GUID 便于核对产品。
