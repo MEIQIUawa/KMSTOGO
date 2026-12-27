@@ -8,7 +8,7 @@
 
 ```text
 KMSGO/
-├── go.mod                         # module kmstogo, go 1.21, 零第三方依赖
+├── go.mod                         # module kmstogo, go 1.26, 仅依赖纯 Go SQLite 驱动 modernc.org/sqlite
 ├── cmd/kmsd/main.go               # 唯一可执行入口
 ├── docs/                          # 本原理文档
 ├── internal/
@@ -27,7 +27,7 @@ KMSGO/
 │       ├── keys.go                # 公开 GVLK 激活码查询与搜索
 │       ├── keys_data.go           # 内置 216 条 GVLK 激活码数据
 │       ├── config.go              # Config、默认值、持久化
-│       ├── stats.go               # Stats 统计与最近活动（持久化到 kmsd-stats.json）
+│       ├── stats.go               # Stats 统计与最近活动（持久化到 SQLite 数据库 kmstogo.db）
 │       └── web/                   # 公开前台 index.html/public.* 与后台 admin.html/admin.*（go:embed）
 │           └── vendor/            # 本地化的 Vue3 / Element Plus / 图标 / qrcode.js
 └── tools/gen_kmsdata.py           # 早期提取脚本（指向旧 vlmcsd 数据，已被新数据集取代）
@@ -44,7 +44,7 @@ go build -o kmsd.exe ./cmd/kmsd                               # 发布构建
 go vet ./... && go build ./...
 ```
 
-- `-config`：配置文件路径，默认当前目录 `kmsd.json`；文件不存在时使用默认配置，不报错；Web 保存配置时写入该文件。认证数据保存在配置文件同目录的 `kmsd-auth.json`，统计数据保存在同目录的 `kmsd-stats.json`。
+- `-config`：配置文件路径，默认当前目录 `kmsd.json`；文件不存在时使用默认配置，不报错；Web 保存配置时写入该文件。认证数据保存在配置文件同目录的 `kmsd-auth.json`，统计数据保存在同目录的 SQLite 数据库 `kmstogo.db`。
 - `-web`：非空时从该目录提供前端静态文件，空时使用 `//go:embed web/*` 内嵌资源。
 - `-p`：Web 端口号，覆盖配置中的 Web 端口（保留配置里的监听主机）；不设置时默认 `8081`。
 - Web 控制台：`http://<host>:8081`；KMS 服务：`:1688`（端口可通过 `-p` 或 `kmsd.json` 修改）。
@@ -57,7 +57,7 @@ go vet ./... && go build ./...
 1. 解析 flags，创建标准输出 logger（前缀 `[kmsd]`）。
 2. `server.LoadConfig(configPath)` 加载配置；缺失则使用 `DefaultConfig()`。
 3. `kms.LoadData(kms.DefaultData())` 解析内嵌数据库，打印 apps/kms/sku/builds 数量。
-4. `server.New(data, cfg, configPath, webDir, logger)` 创建 `App` 并 `Reload(cfg)`：初始化 `AuthManager`（加载或创建 `kmsd-auth.json`）与持久化统计（加载或创建 `kmsd-stats.json`），构造 `kms.NewServer(...)`，挂接 `OnRequest = stats.Record`。`AuthManager` 初始化失败时返回错误，`main` 打印 `failed to initialize server` 并退出。
+4. `server.New(data, cfg, configPath, webDir, logger)` 创建 `App` 并 `Reload(cfg)`：初始化 `AuthManager`（加载或创建 `kmsd-auth.json`）与持久化统计（打开或自动创建 SQLite 数据库 `kmstogo.db`），构造 `kms.NewServer(...)`，挂接 `OnRequest = stats.Record`。`AuthManager` 或统计数据库初始化失败时返回错误，`main` 打印 `failed to initialize server` 并退出。
 5. `app.Run()` 并行启动：
    - `serveKMS()`：监听 `cfg.Listen`（默认 `:1688`），每个 TCP 连接一个 goroutine，调用 `rpc.Serve(conn, ip, a.HandleKMS)`。
    - `serveHTTP()`：监听 `cfg.WebListen`（默认 `:8081`，`-p` 可覆盖端口），提供公开的 `/api/keys`、`/api/auth/*` 与前端静态资源，以及经 `withAuth` 保护的 `/api/status`、`/api/config`、`/api/products`。

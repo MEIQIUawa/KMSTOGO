@@ -38,17 +38,21 @@ type App struct {
 // configuration file as kmsd-auth.json.
 func New(data *kms.Data, cfg Config, configPath, webDir string, logger *log.Logger) (*App, error) {
 	authPath := "kmsd-auth.json"
-	statsPath := "kmsd-stats.json"
+	statsPath := "kmstogo.db"
 	if configPath != "" {
 		dir := filepath.Dir(configPath)
 		authPath = filepath.Join(dir, "kmsd-auth.json")
-		statsPath = filepath.Join(dir, "kmsd-stats.json")
+		statsPath = filepath.Join(dir, "kmstogo.db")
 	}
 	auth, err := NewAuthManager(authPath, logger)
 	if err != nil {
 		return nil, fmt.Errorf("init auth: %w", err)
 	}
-	a := &App{data: data, stats: NewStats(statsPath, logger), configPath: configPath, webDir: webDir, logf: logger, auth: auth}
+	stats, err := NewStats(statsPath, logger)
+	if err != nil {
+		return nil, fmt.Errorf("init stats: %w", err)
+	}
+	a := &App{data: data, stats: stats, configPath: configPath, webDir: webDir, logf: logger, auth: auth}
 	a.Reload(cfg)
 	return a, nil
 }

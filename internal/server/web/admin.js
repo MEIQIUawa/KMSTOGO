@@ -369,7 +369,7 @@ const template = `
             <el-card class="settings-card" shadow="never" style="margin-top:16px">
               <template #header><div class="panel-toolbar"><span class="title">数据记录</span></div></template>
               <p class="muted" style="margin-top:0;line-height:1.7">
-                激活统计、客户端与活动日志会持久化保存到服务端数据文件，重启服务后仍会保留。清除后将重置总请求数、已激活、已拒绝、产品分布、客户端与活动日志，且不可恢复。
+                激活统计、客户端与活动日志会持久化保存到 SQLite 数据库（kmstogo.db），重启服务后仍会保留。清除后将重置总请求数、已激活、已拒绝、产品分布、客户端与活动日志，且不可恢复。
               </p>
               <el-button type="danger" plain :loading="clearing" @click="clearStats">清除全部记录</el-button>
             </el-card>

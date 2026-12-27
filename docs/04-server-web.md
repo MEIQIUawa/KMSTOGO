@@ -6,7 +6,7 @@
 
 `server.New(data, cfg, configPath, webDir, logger)`：
 
-- 创建 `App{data, stats: NewStats(statsPath, logger), configPath, webDir, logf}`；统计持久化文件 `kmsd-stats.json` 与 `kmsd-auth.json` 同目录（配置文件所在目录，`configPath` 为空时为当前目录）；
+- 调用 `NewStats(statsPath, logger)` 打开/创建 SQLite 数据库 `kmstogo.db`（失败时返回错误），创建 `App{data, stats, configPath, webDir, logf}`；`kmstogo.db` 与 `kmsd-auth.json` 同目录（配置文件所在目录，`configPath` 为空时为当前目录）；
 - 初始化 `AuthManager`：路径为 `filepath.Join(filepath.Dir(configPath), "kmsd-auth.json")`（`configPath` 为空时取 `kmsd-auth.json`）；文件不存在时创建默认操作员 `admin` / `Admin@123456` 并强制首次登录改密。初始化失败返回 `init auth: ...` 错误。
 - `Reload(cfg)`：`cfg.sanitize()` → `kms.NewServer(a.data, cfg.kmsOptions())` → 挂接 `Logf` / `OnRequest = stats.Record` → 通过 `atomic.Pointer` 存入 `a.kmsSrv` 与 `a.cfg`。
 - 配置热更新：`PUT /api/config` 解析 JSON → `sanitize` → `Reload` → 若 `configPath` 非空则 `cfg.Save()` 写盘；重载期间 `atomic.Pointer` 保证 KMS 请求与 HTTP 并发安全。
@@ -57,7 +57,7 @@
 }
 ```
 
-统计持久化：`Stats` 在每次 `Record` 后以及 `Clear()` 时，将计数器、`ProductCounts`、`ClientCounts`、`RecentActivity` 以 JSON 原子写入（`.tmp` + `rename`，权限 `0600`）`kmsd-stats.json`；进程启动时自动加载，文件不存在或损坏时记录日志并以空统计启动。`StartTime` 不持久化，因此重启后运行时长从 0 开始。`Clear()` 重置全部计数器、客户端与活动记录并写回空状态，保留当前进程的 `StartTime`。
+统计持久化：使用纯 Go SQLite 驱动 `modernc.org/sqlite`，`NewStats` 自动在配置文件同目录创建/打开 `kmstogo.db` 并建表（`meta` 计数器、`product_counts` 产品分布、`clients` 客户端、`activity` 活动日志）；单连接串行写入避免 `SQLITE_BUSY`。每次 `Record` 在一个事务内 upsert 计数器/产品/客户端、插入活动并裁剪到最近 500 条；`Clear()` 在事务内清空四张表；启动时从数据库加载到内存镜像。`StartTime` 不持久化，因此重启后运行时长从 0 开始，`Clear()` 保留当前进程的 `StartTime`。
 
 ## 4. HTTP API（`server.go`）
 
